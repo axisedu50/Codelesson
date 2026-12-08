@@ -1,12 +1,15 @@
 """Core Stage abstraction for Codelesson pipelines."""
 
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Callable, Dict, Optional
 
 
 class Stage:
-    """Base unit of work in a Codelesson pipeline."""
+    """Base unit of work in a Codelesson pipeline with retry support."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_retries: int = 1, wait: float = 0.0) -> None:
+        self.max_retries = max(1, max_retries)
+        self.wait = max(0.0, wait)
         self.params: Dict[str, Any] = {}
         self.successors: Dict[str, Stage] = {}
         self.cur_retry: int = 0
@@ -32,12 +35,31 @@ class Stage:
         """Execute core computation using prepared inputs."""
         return None
 
+    def exec_fallback(self, prep_res: Any, exc: Exception) -> Any:
+        """Handle final failure after retries are exhausted."""
+        raise exc
+
     def post(self, shared: Dict[str, Any], prep_res: Any, exec_res: Any) -> Optional[str]:
         """Persist outputs into shared store and return transition action."""
         return None
 
-    def _exec(self, prep_res: Any) -> Any:
-        return self.exec(prep_res)
+    def _exec(
+        self,
+        prep_res: Any,
+        on_retry: Optional[Callable[[int, Exception], None]] = None,
+    ) -> Any:
+        for attempt in range(self.max_retries):
+            self.cur_retry = attempt
+            try:
+                return self.exec(prep_res)
+            except Exception as exc:
+                if attempt == self.max_retries - 1:
+                    return self.exec_fallback(prep_res, exc)
+                if on_retry is not None:
+                    on_retry(attempt + 1, exc)
+                if self.wait > 0:
+                    time.sleep(self.wait)
+        return None
 
     def run(self, shared: Dict[str, Any]) -> Optional[str]:
         """Execute prep -> exec -> post for this stage."""
