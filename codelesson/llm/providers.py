@@ -40,6 +40,22 @@ def get_active_model_name(provider: Optional[str] = None) -> str:
     return os.getenv(f"{prov}_MODEL", "default")
 
 
+def validate_llm_config() -> tuple[str, str]:
+    """Validate environment configuration and return (provider, model)."""
+    prov = detect_provider()
+    if prov == "GEMINI":
+        if not (os.getenv("GEMINI_PROJECT_ID") or os.getenv("GEMINI_API_KEY")):
+            raise ConfigurationError(
+                "GEMINI_PROJECT_ID or GEMINI_API_KEY must be set."
+            )
+        return prov, get_active_model_name(prov)
+    if not os.getenv(f"{prov}_MODEL"):
+        raise ConfigurationError(f"{prov}_MODEL is required.")
+    if not os.getenv(f"{prov}_BASE_URL"):
+        raise ConfigurationError(f"{prov}_BASE_URL is required.")
+    return prov, get_active_model_name(prov)
+
+
 class GeminiProvider:
     """Google Gemini backend supporting API key and Vertex AI modes."""
 
