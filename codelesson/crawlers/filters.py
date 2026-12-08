@@ -1,8 +1,11 @@
-"""Path normalization and glob filtering utilities for crawlers."""
+"""Path normalization, .gitignore, and glob filtering utilities."""
 
 import fnmatch
+import os
 from pathlib import PurePosixPath
 from typing import Optional, Set, Union
+
+import pathspec
 
 
 def normalize_path(path: str) -> str:
@@ -19,6 +22,33 @@ def normalize_patterns(
     if isinstance(patterns, str):
         return {patterns}
     return set(patterns)
+
+
+def load_gitignore_spec(directory: str) -> Optional[pathspec.PathSpec]:
+    """Load .gitignore rules from directory if present."""
+    gitignore_path = os.path.join(directory, ".gitignore")
+    if not os.path.exists(gitignore_path):
+        return None
+    try:
+        with open(gitignore_path, "r", encoding="utf-8-sig") as handle:
+            lines = handle.readlines()
+        return pathspec.PathSpec.from_lines("gitwildmatch", lines)
+    except OSError:
+        return None
+
+
+def is_gitignored(
+    rel_path: str,
+    gitignore_spec: Optional[pathspec.PathSpec],
+    is_dir: bool = False,
+) -> bool:
+    """Return True if rel_path matches the loaded .gitignore spec."""
+    if gitignore_spec is None:
+        return False
+    posix_path = normalize_path(rel_path).rstrip("/")
+    if is_dir:
+        return gitignore_spec.match_file(f"{posix_path}/")
+    return gitignore_spec.match_file(posix_path)
 
 
 def should_include_file(
