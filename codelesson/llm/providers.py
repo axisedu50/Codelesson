@@ -105,6 +105,32 @@ class OpenAICompatibleProvider:
             "messages": [{"role": "user", "content": prompt}],
             "temperature": self.temperature,
         }
-        resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
-        resp.raise_for_status()
-        return str(resp.json()["choices"][0]["message"]["content"])
+        try:
+            resp = requests.post(
+                url, headers=headers, json=payload, timeout=self.timeout
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return str(data["choices"][0]["message"]["content"])
+        except requests.exceptions.HTTPError as exc:
+            raise LLMError(f"HTTP error from {self.name}: {exc}") from exc
+        except requests.exceptions.ConnectionError as exc:
+            raise LLMError(
+                f"Failed to connect to {self.name} at {self.base_url}."
+            ) from exc
+        except requests.exceptions.Timeout as exc:
+            raise LLMError(f"Request to {self.name} timed out.") from exc
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise LLMError(
+                f"Invalid response payload from {self.name}."
+            ) from exc
+        except requests.exceptions.RequestException as exc:
+            raise LLMError(f"Request failure for {self.name}: {exc}") from exc
+
+
+def build_provider(provider_name: Optional[str] = None) -> LLMProvider:
+    """Instantiate the configured LLMProvider."""
+    prov = (provider_name or detect_provider()).upper()
+    if prov == "GEMINI":
+        return GeminiProvider()
+    return OpenAICompatibleProvider(provider_name=prov)
