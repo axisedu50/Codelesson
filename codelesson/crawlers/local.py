@@ -1,7 +1,7 @@
 """Local filesystem crawler for Codelesson."""
 
 import os
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from codelesson.crawlers.filters import (
     is_dir_excluded,
@@ -45,18 +45,39 @@ def crawl_local_files(
             candidates.append(os.path.join(root, filename))
 
     files_dict: Dict[str, str] = {}
+    skipped_files: List[Tuple[str, str]] = []
     for filepath in candidates:
         relpath = normalize_path(os.path.relpath(filepath, directory))
         out_key = relpath if use_relative_paths else filepath
 
-        if is_gitignored(relpath, gitignore_spec):
-            continue
-        if not should_include_file(relpath, inc, exc):
-            continue
-        if max_file_size is not None and os.path.getsize(filepath) > max_file_size:
+        if is_gitignored(relpath, gitignore_spec) or not should_include_file(
+            relpath, inc, exc
+        ):
+            skipped_files.append((relpath, "excluded"))
             continue
 
-        with open(filepath, "r", encoding="utf-8-sig") as handle:
-            files_dict[out_key] = handle.read()
+        try:
+            file_size = os.path.getsize(filepath)
+        except OSError:
+            skipped_files.append((relpath, "stat_error"))
+            continue
 
-    return {"files": files_dict}
+        if max_file_size is not None and file_size > max_file_size:
+            skipped_files.append((relpath, "size_limit"))
+            continue
+
+        try:
+            with open(filepath, "r", encoding="utf-8-sig") as handle:
+                files_dict[out_key] = handle.read()
+        except (OSError, UnicodeDecodeError):
+            skipped_files.append((relpath, "read_error"))
+
+    return {
+        "files": files_dict,
+        "stats": {
+            "downloaded_count": len(files_dict),
+            "skipped_count": len(skipped_files),
+            "skipped_files": skipped_files,
+            "source": "local",
+        },
+    }
