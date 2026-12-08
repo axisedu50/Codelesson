@@ -1,9 +1,11 @@
-"""LLM provider protocol and configuration helpers."""
+"""LLM provider implementations and environment detection."""
 
 import os
 from typing import Optional, Protocol
 
-from codelesson.exceptions import ConfigurationError
+from google import genai
+
+from codelesson.exceptions import ConfigurationError, LLMError
 
 
 class LLMProvider(Protocol):
@@ -35,3 +37,37 @@ def get_active_model_name(provider: Optional[str] = None) -> str:
     if prov == "GEMINI":
         return os.getenv("GEMINI_MODEL", "gemini-2.5-pro")
     return os.getenv(f"{prov}_MODEL", "default")
+
+
+class GeminiProvider:
+    """Google Gemini backend supporting API key and Vertex AI modes."""
+
+    name = "GEMINI"
+
+    def __init__(self, model: Optional[str] = None) -> None:
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-pro")
+        project_id = os.getenv("GEMINI_PROJECT_ID")
+        api_key = os.getenv("GEMINI_API_KEY")
+        if project_id:
+            self.client = genai.Client(
+                vertexai=True,
+                project=project_id,
+                location=os.getenv("GEMINI_LOCATION", "us-central1"),
+            )
+        elif api_key:
+            self.client = genai.Client(api_key=api_key)
+        else:
+            raise ConfigurationError(
+                "GEMINI_PROJECT_ID or GEMINI_API_KEY must be set."
+            )
+
+    def generate(self, prompt: str) -> str:
+        """Generate text from Gemini for the provided prompt."""
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt],
+            )
+            return response.text or ""
+        except Exception as exc:
+            raise LLMError(f"Gemini request failed: {exc}") from exc
