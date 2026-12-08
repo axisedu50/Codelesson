@@ -1,8 +1,9 @@
 """LLM provider implementations and environment detection."""
 
 import os
-from typing import Optional, Protocol
+from typing import Dict, Optional, Protocol
 
+import requests
 from google import genai
 
 from codelesson.exceptions import ConfigurationError, LLMError
@@ -71,3 +72,39 @@ class GeminiProvider:
             return response.text or ""
         except Exception as exc:
             raise LLMError(f"Gemini request failed: {exc}") from exc
+
+
+class OpenAICompatibleProvider:
+    """Generic OpenAI-compatible chat completions provider."""
+
+    def __init__(
+        self,
+        provider_name: str,
+        temperature: float = 0.7,
+        timeout: int = 120,
+    ) -> None:
+        self.name = provider_name.upper()
+        self.temperature = temperature
+        self.timeout = timeout
+        self.model = os.getenv(f"{self.name}_MODEL", "")
+        self.base_url = os.getenv(f"{self.name}_BASE_URL", "")
+        self.api_key = os.getenv(f"{self.name}_API_KEY", "")
+        if not self.model:
+            raise ConfigurationError(f"{self.name}_MODEL is required.")
+        if not self.base_url:
+            raise ConfigurationError(f"{self.name}_BASE_URL is required.")
+
+    def generate(self, prompt: str) -> str:
+        """POST prompt to /v1/chat/completions and extract message text."""
+        url = f"{self.base_url.rstrip('/')}/v1/chat/completions"
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": self.temperature,
+        }
+        resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
+        resp.raise_for_status()
+        return str(resp.json()["choices"][0]["message"]["content"])
