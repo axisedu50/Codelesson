@@ -1,7 +1,7 @@
 """Local filesystem crawler for Codelesson."""
 
 import os
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from codelesson.crawlers.filters import (
     is_dir_excluded,
@@ -13,6 +13,8 @@ from codelesson.crawlers.filters import (
 )
 from codelesson.exceptions import CrawlError
 
+ProgressCallback = Callable[[int, int, str, str], None]
+
 
 def crawl_local_files(
     directory: str,
@@ -20,6 +22,7 @@ def crawl_local_files(
     exclude_patterns: Optional[Union[str, Set[str]]] = None,
     max_file_size: Optional[int] = None,
     use_relative_paths: bool = True,
+    progress_callback: Optional[ProgressCallback] = None,
 ) -> Dict[str, Any]:
     """Crawl matching source files from a local directory."""
     if not os.path.isdir(directory):
@@ -46,31 +49,37 @@ def crawl_local_files(
 
     files_dict: Dict[str, str] = {}
     skipped_files: List[Tuple[str, str]] = []
-    for filepath in candidates:
+    total = len(candidates)
+    for idx, filepath in enumerate(candidates, start=1):
         relpath = normalize_path(os.path.relpath(filepath, directory))
         out_key = relpath if use_relative_paths else filepath
+        status = "processed"
 
         if is_gitignored(relpath, gitignore_spec) or not should_include_file(
             relpath, inc, exc
         ):
+            status = "skipped (excluded)"
             skipped_files.append((relpath, "excluded"))
-            continue
+        else:
+            try:
+                file_size = os.path.getsize(filepath)
+            except OSError:
+                status = "skipped (stat error)"
+                skipped_files.append((relpath, "stat_error"))
+            else:
+                if max_file_size is not None and file_size > max_file_size:
+                    status = "skipped (size limit)"
+                    skipped_files.append((relpath, "size_limit"))
+                else:
+                    try:
+                        with open(filepath, "r", encoding="utf-8-sig") as handle:
+                            files_dict[out_key] = handle.read()
+                    except (OSError, UnicodeDecodeError):
+                        status = "skipped (read error)"
+                        skipped_files.append((relpath, "read_error"))
 
-        try:
-            file_size = os.path.getsize(filepath)
-        except OSError:
-            skipped_files.append((relpath, "stat_error"))
-            continue
-
-        if max_file_size is not None and file_size > max_file_size:
-            skipped_files.append((relpath, "size_limit"))
-            continue
-
-        try:
-            with open(filepath, "r", encoding="utf-8-sig") as handle:
-                files_dict[out_key] = handle.read()
-        except (OSError, UnicodeDecodeError):
-            skipped_files.append((relpath, "read_error"))
+        if progress_callback is not None:
+            progress_callback(idx, total, relpath, status)
 
     return {
         "files": files_dict,
